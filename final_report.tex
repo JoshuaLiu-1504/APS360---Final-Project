@@ -1,0 +1,124 @@
+\documentclass[final]{article}
+\usepackage[final,main]{APS360}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{booktabs}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{amsmath}
+\usepackage{caption}
+\captionsetup{font=small,skip=3pt}
+\setlength{\textfloatsep}{7pt plus 1pt minus 2pt}
+\setlength{\intextsep}{6pt plus 1pt minus 2pt}
+\title{Large-Scale Pok\'emon Recognition Using Convolutional Neural Networks}
+\author{\textbf{Joshua Liu}\\Student Number: 1008790006 \quad \texttt{joshuamint.liu@mail.utoronto.ca}\\
+\href{https://github.com/JoshuaLiu-1504/APS360---Final-Project.git}{GitHub: JoshuaLiu-1504/APS360---Final-Project}}
+\makeatletter
+\renewcommand{\@noticestring}{APS360 Applied Fundamentals of Deep Learning --- Final Project Report, Fall 2026.}
+\makeatother
+\begin{document}
+\maketitle
+\vspace{-0.16in}
+\section{Introduction}
+I chose Pok\'emon recognition because I have long enjoyed playing Pok\'emon games and collecting Pok\'emon cards, making this a personally interesting application of deep learning. Pok\'emon appear in low-resolution game sprites, illustrations, and 3D renders, while evolutionary relatives often share colours and silhouettes. The goal is \emph{single-species classification}: given a $128\times128$ RGB image of one prominent Pok\'emon, predict its National Pok\'edex identity. The completed model covers species \#001--\#100; full-Pok\'edex recognition remains future work. CNNs can learn discriminative shapes and markings directly from images, making them suitable for a task where visual appearance varies widely. I also investigate whether this recognition transfers to independently sourced card artwork.
+
+\begin{figure}[H]\centering
+\setlength{\fboxsep}{5pt}\small
+\fbox{\shortstack{\textbf{RGB image}\\$128\times128\times3$}}\; $\longrightarrow$\;
+\fbox{\shortstack{\textbf{CNN V2}\\8 conv. layers}}\; $\longrightarrow$\;
+\fbox{\shortstack{\textbf{Spatial head}\\$4\times4$ pooling}}\; $\longrightarrow$\;
+\fbox{\shortstack{\textbf{Output}\\100 species scores}}
+\caption{Final model inference path; the highest-scoring class is the Top-1 prediction and the five highest-scoring classes form Top-5.}\label{fig:arch}
+\end{figure}
+
+\section{Background and Related Work}
+LeNet-5 established the use of convolution and pooling for visual recognition~[1], while AlexNet demonstrated that deeper CNNs could learn effective image features at larger scale~[2]. ResNet introduced residual connections to support substantially deeper architectures~[3]; my model instead remains a smaller, independently constructed CNN. Dalal and Triggs' histogram of oriented gradients (HOG)~[4] motivates a shape-based non-neural baseline. Batch normalization~[5] is incorporated after convolutions, and decoupled weight decay from AdamW~[6] is used in optimization. These methods provide context, rather than implying that pretrained networks or residual blocks were used.
+
+\section{Data Processing}
+I combined 800 Pok\'eAPI sprites/renders (eight image sources for each of the first 100 species)~[7] with 4,510 matched images from the \texttt{keremberke/pokemon-classification} collection~[8]. External class names were mapped to canonical Pok\'edex IDs, including gendered Nidoran name variants; images were checked for decodability and label consistency. No exact pixel duplicates remained. Matching external source-image identifiers and within-species perceptual hashes (Hamming distance $\leq8$) were joined into 5,172 connected groups. Splitting entire groups with seed 42 reduced detectable near-duplicate leakage; verification found no group crossing subsets. For preprocessing, transparent pixels were composited over white and images were resized with preserved aspect ratio, centred on $128\times128$ white canvases. Only training images received random $\pm10^\circ$ rotations and mild colour jitter.
+
+\begin{table}[H]\centering\small
+\caption{Dataset partition after grouping; all 100 species occur in each partition.}\label{tab:split}
+\begin{tabular}{lrrr}\toprule
+Partition & Images & Groups & Species\\\midrule
+Training & 3,708 & 3,613 & 100\\
+Validation & 799 & 776 & 100\\
+Held-out test & 803 & 783 & 100\\\midrule
+Total & 5,310 & 5,172 & 100\\\bottomrule
+\end{tabular}\end{table}
+
+\begin{figure}[H]\centering
+\includegraphics[width=.69\linewidth]{figures/audit_group.png}
+\caption{Notebook audit: an Alakazam sprite and external artwork variants grouped as related images. Training inputs were separately standardized to $128\times128$ RGB.}\label{fig:samples}
+\end{figure}
+
+Class imbalance remained: female Nidoran (\#029) and male Nidoran (\#032) each have only eight images (six training, one validation, one test). Hash screening is a practical safeguard, not proof that every transformed duplicate is detected.
+
+\section{Final Model Architecture and Training}
+The selected \textbf{CNN V2} has four stages with 32, 64, 128, and 256 channels; each stage contains \emph{two} $3\times3$ convolutions with batch normalization and ReLU, followed by $2\times2$ max-pooling. An adaptive average pool produces $256\times4\times4$ features, followed by flattening, dropout ($0.4$), a 256-unit linear layer with ReLU, dropout ($0.3$), and a 100-class output layer. The resulting network contains \textbf{2,248,708 trainable parameters}. Cross-entropy was minimized with AdamW (initial learning rate $5\times10^{-4}$, weight decay $10^{-4}$), batch size 32, and \texttt{ReduceLROnPlateau} (factor $0.5$, patience 3). Up to 40 epochs were run with early-stopping patience 10. Checkpoints were selected by the \emph{lowest validation loss}; the selected model was from epoch 37 (loss $0.8977$). No test images were used to tune the network.
+
+\section{Baseline and Model Comparison}
+The baseline is \textbf{HOG + linear SVM}, using grayscale images and a 1,764-dimensional descriptor (nine orientations, $16\times16$-pixel cells, $2\times2$-cell blocks, L2-Hys normalization). \texttt{LinearSVC} was trained on the same 3,708 images; $C\in\{0.01,0.1,1,10\}$ was selected using validation data. The best $C=0.01$ attained 47.31\% accuracy and 0.4456 macro-F1. For comparison, an earlier three-stage CNN (32/64/128 channels, global average pooling, 106,596 parameters) achieved 45.43\% validation accuracy. These comparisons are from the final notebook's 100-species experiments; preliminary 30-class trials used a different split and are not directly comparable.
+
+\begin{table}[H]\centering\small
+\caption{All model comparisons below use the same 799-image validation partition.}\label{tab:models}
+\begin{tabular}{lrrr}\toprule
+Model & Top-1 & Top-5 & Macro-F1\\\midrule
+HOG + linear SVM & 47.31\% & -- & 0.4456\\
+CNN V1 & 45.43\% & 78.97\% & 0.4244\\
+\textbf{CNN V2} & \textbf{77.22\%} & \textbf{92.62\%} & \textbf{0.7505}\\\bottomrule
+\end{tabular}\end{table}
+
+CNN V2 improves Top-1 by \textbf{29.91 percentage points} over the SVM. Its stronger spatial representation is a plausible explanation, but several architectural changes were made together; the experiment does not isolate a single causal factor.
+
+\begin{figure}[H]\centering
+\includegraphics[width=.83\linewidth]{figures/learning_curves.pdf}
+\caption{CNN V2 training history extracted from the final notebook. The lowest validation loss occurs at epoch 37 despite modest additional training.}\label{fig:curves}
+\end{figure}
+
+\section{Quantitative Evaluation}
+After model selection, CNN V2 was evaluated on 803 previously reserved images. I also collected TCG artwork using the TCGdex API~[9] as a \emph{new-source} evaluation. Of 97 candidates, six were excluded \emph{before prediction} following visual quality review (ambiguous or overlapping subjects); 91 distinct species remained. The images were compared with the development collection using exact RGB hashes and within-species perceptual hashes, with no matches flagged at the chosen threshold. Artwork crops were resized using the same deterministic preprocessing and classified by the \emph{frozen epoch-37 model}, without tuning to TCG outcomes.
+
+\begin{table}[H]\centering\small
+\caption{CNN V2 evaluation on development and new-source data. The TCG set has 91 represented species (one example each); other splits have all 100.}\label{tab:generalize}
+\begin{tabular}{lrrrr}\toprule
+Evaluation & Images & Top-1 & Top-5 & Macro-F1\\\midrule
+Validation & 799 & 77.22\% & 92.62\% & 0.7505\\
+Held-out internal test & 803 & 71.36\% & 91.91\% & 0.7064\\
+\textbf{Independent TCG} & \textbf{91} & \textbf{25.27\%} & \textbf{60.44\%} & \textbf{0.1810}\\\bottomrule
+\end{tabular}\end{table}
+
+\section{Qualitative Results}
+On the internal test set, the model made 573 correct predictions and 230 errors. Frequent confusions involved evolutionary relatives: Primeape$\rightarrow$Mankey (5), Poliwrath$\rightarrow$Poliwhirl (5), and Muk$\rightarrow$Grimer (4). The external TCG set contained 23 correct predictions and 68 errors. In the fixed-seed examples shown in Fig.~\ref{fig:qual}, the model correctly recognized Geodude, Golduck, and Venusaur, but confused Squirtle with Blastoise (82.8\% confidence), along with other visually different cases. Correct external predictions averaged 75.93\% maximum softmax confidence, compared with 53.41\% for errors; nevertheless, confident failures show why a score is not calibrated reliability.
+
+\begin{figure}[H]\centering
+\includegraphics[width=.57\linewidth]{figures/tcg_examples.png}
+\caption{Actual independently sourced card-art crops from the final notebook: three seeded correct examples (top) and three incorrect examples (bottom). Titles show true species ID, predicted ID, and score.}\label{fig:qual}
+\end{figure}
+
+\section{Discussion and Limitations}
+The 71.36\% internal Top-1 accuracy is promising for a 100-species task, and Top-5 reaches 91.91\%. Yet independent TCG accuracy falls to 25.27\%, a \textbf{46.09-point gap}. This result matters more than a single high validation score: using unfamiliar artwork exposes a generalization problem that mixed-source internal testing does not adequately measure. Possible contributors include altered illustration conventions, complex backgrounds, partial card frames, pose variation, and different species coverage. These factors were not individually controlled, so attributing the gap entirely to ``style'' would overstate the evidence. The independent set also contains only one observation per included species, and its macro-F1 is not directly comparable to that of the 100-class internal test. Within Pok\'eAPI test images, Red/Blue sprites reached 4/18 correct (22.22\%) whereas official artwork reached 19/19 (100\%); these small, differently composed subsets suggest style sensitivity but cannot establish a controlled effect.
+
+The project goes beyond an introductory CNN tutorial through multi-source collection, class reconciliation, duplicate-aware grouping, custom architecture design, baseline tuning, and frozen cross-source evaluation. Its main constraint is not simply insufficient network capacity: related species and unfamiliar render styles remain challenging. Future work would add balanced, independently licensed images, examine better artwork crops and robustness augmentations, and repeat evaluation on a larger, more representative external collection. The original full-Pok\'edex objective is therefore left as future scope rather than claimed as completed.
+
+\section{Ethical Considerations and Conclusion}
+Pok\'emon images and card illustrations are third-party creative works; dataset licences, source attribution, and permitted reuse must be checked before redistribution or deployment. Automated predictions can also mislead when a model is wrong but confident, particularly on unfamiliar art. I therefore treat this as an educational classifier, not an authoritative identification service. Overall, the custom CNN substantially improves on a shape-feature baseline, while the independent experiment demonstrates that evaluation source matters as much as headline accuracy.
+
+\clearpage
+\section*{References}
+\begin{enumerate}\setlength{\itemsep}{2pt}
+\item[{[1]}] Y. LeCun et al. ``Gradient-Based Learning Applied to Document Recognition.'' \emph{Proceedings of the IEEE}, 1998.
+\item[{[2]}] A. Krizhevsky, I. Sutskever, and G. Hinton. ``ImageNet Classification with Deep Convolutional Neural Networks.'' \emph{NeurIPS}, 2012.
+\item[{[3]}] K. He et al. ``Deep Residual Learning for Image Recognition.'' \emph{CVPR}, 2016.
+\item[{[4]}] N. Dalal and B. Triggs. ``Histograms of Oriented Gradients for Human Detection.'' \emph{CVPR}, 2005.
+\item[{[5]}] S. Ioffe and C. Szegedy. ``Batch Normalization: Accelerating Deep Network Training by Reducing Internal Covariate Shift.'' \emph{ICML}, 2015.
+\item[{[6]}] I. Loshchilov and F. Hutter. ``Decoupled Weight Decay Regularization.'' \emph{ICLR}, 2019.
+\item[{[7]}] Pok\'eAPI, \url{https://pokeapi.co/}.
+\item[{[8]}] keremberke, \emph{pokemon-classification}, \url{https://huggingface.co/datasets/keremberke/pokemon-classification}.
+\item[{[9]}] TCGdex, \url{https://tcgdex.dev/}.
+\end{enumerate}
+\end{document}
